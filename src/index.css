@@ -1,0 +1,13 @@
+@import "tailwindcss";
+
+/* Fix BlockNote 0.25.2 code block language <select> being covered by <pre> */
+.bn-block-content[data-content-type="codeBlock"] > div > select {
+  z-index: 10;
+  appearance: auto;
+}
+
+.bn-block-content[data-content-type="codeBlock"]:hover > div > select,
+.bn-block-content[data-content-type="codeBlock"] > div > select:focus {
+  opacity: 0.9;
+}
+
