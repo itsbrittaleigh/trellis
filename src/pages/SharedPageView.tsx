@@ -6,6 +6,7 @@ import { BlockNoteView } from '@blocknote/mantine'
 import '@blocknote/core/fonts/inter.css'
 import '@blocknote/mantine/style.css'
 import { supabase } from '../lib/supabase'
+import { InlineDatabasePortals, editorSchema } from '../components/editor/editorSchema'
 
 interface SharedPageData {
   id: string
@@ -58,6 +59,7 @@ export function SharedPageView() {
   }, [token, ydoc])
 
   const editor = useCreateBlockNote({
+    schema: editorSchema,
     collaboration: {
       fragment: ydoc.getXmlFragment('document-store'),
       user: { name: 'Guest', color: '#737373' },
@@ -110,6 +112,7 @@ export function SharedPageView() {
           <span>{page.title || 'Untitled'}</span>
         </h1>
         <BlockNoteView editor={editor} editable={false} theme="light" />
+        <InlineDatabasePortals />
       </main>
     </div>
   )

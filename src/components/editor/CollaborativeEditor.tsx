@@ -1,23 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as Y from 'yjs'
+import { filterSuggestionItems } from '@blocknote/core'
 import {
   BlockColorsItem,
   DragHandleMenu,
   FormattingToolbar,
   FormattingToolbarController,
+  getDefaultReactSlashMenuItems,
   getFormattingToolbarItems,
   RemoveBlockItem,
   SideMenu,
   SideMenuController,
+  SuggestionMenuController,
   useComponentsContext,
   useCreateBlockNote,
 } from '@blocknote/react'
 import { BlockNoteView } from '@blocknote/mantine'
 import '@blocknote/core/fonts/inter.css'
 import '@blocknote/mantine/style.css'
-import { ImagePlus, MessageSquare, Smile } from 'lucide-react'
+import { Database, ImagePlus, Link2, MessageSquare, Smile } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
+import { useCreateDatabase } from '../../hooks/useDatabase'
 import {
   bytesToHex,
   extractPlainText,
@@ -27,6 +31,7 @@ import {
 } from '../../lib/yjsProvider'
 import { uploadWorkspaceMedia } from '../../lib/storage'
 import type { Page } from '../../types/database'
+import { InlineDatabasePortals, editorSchema, type TrellisBlockNoteEditor } from './editorSchema'
 
 const EMOJI_CHOICES = ['📄', '📝', '📌', '🚀', '💡', '📚', '✅', '🗂️', '🎨', '🔧']
 const CURSOR_COLORS = ['#2563eb', '#dc2626', '#16a34a', '#9333ea', '#ea580c', '#0891b2']
@@ -69,6 +74,30 @@ function BlockCommentMenuItem({
   )
 }
 
+function insertInlineDatabaseBlock(
+  editor: TrellisBlockNoteEditor,
+  targetBlockId: string,
+  props: { databaseId: string; instanceId: string },
+) {
+  queueMicrotask(() => {
+    const targetBlock = editor.getBlock(targetBlockId) ?? editor.getTextCursorPosition().block
+    const newBlock = { type: 'inlineDatabase' as const, props }
+    const isEmptyOrSlash =
+      Array.isArray(targetBlock.content) &&
+      (targetBlock.content.length === 0 ||
+        (targetBlock.content.length === 1 &&
+          targetBlock.content[0].type === 'text' &&
+          targetBlock.content[0].text === '/'))
+
+    if (isEmptyOrSlash) {
+      editor.updateBlock(targetBlock, newBlock)
+      editor.insertBlocks([{ type: 'paragraph' }], targetBlock.id, 'after')
+    } else {
+      editor.insertBlocks([newBlock, { type: 'paragraph' }], targetBlock, 'after')
+    }
+  })
+}
+
 export function CollaborativeEditor({
   page,
   onUpdateMeta,
@@ -81,6 +110,7 @@ export function CollaborativeEditor({
   onPresenceChange?: (peers: PresencePeer[]) => void
 }) {
   const { user, profile } = useAuth()
+  const createDatabase = useCreateDatabase(page.workspace_id)
   const [title, setTitle] = useState(page.title)
   const [emojiOpen, setEmojiOpen] = useState(false)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -131,6 +161,7 @@ export function CollaborativeEditor({
 
   const editor = useCreateBlockNote(
     {
+      schema: editorSchema,
       collaboration: {
         provider,
         fragment: ydoc.getXmlFragment('document-store'),
@@ -305,7 +336,52 @@ export function CollaborativeEditor({
             theme="light"
             formattingToolbar={false}
             sideMenu={false}
+            slashMenu={false}
           >
+            <SuggestionMenuController
+              triggerCharacter="/"
+              getItems={async (query) =>
+                filterSuggestionItems(
+                  [
+                    ...getDefaultReactSlashMenuItems(editor),
+                    {
+                      title: 'Database - Inline',
+                      subtext: 'Create a new database inline on this page',
+                      group: 'Database',
+                      aliases: ['database', 'inline', 'table'],
+                      icon: <Database className="w-4 h-4" />,
+                      onItemClick: async () => {
+                        const targetId = editor.getTextCursorPosition().block.id
+                        const res = await createDatabase.mutateAsync({
+                          title: 'Untitled Database',
+                          visibility: page.visibility,
+                          parentId: page.id,
+                        })
+                        insertInlineDatabaseBlock(editor, targetId, {
+                          databaseId: res.database.id,
+                          instanceId: crypto.randomUUID(),
+                        })
+                      },
+                    },
+                    {
+                      title: 'Linked view of database',
+                      subtext: 'Embed an existing workspace database',
+                      group: 'Database',
+                      aliases: ['linked', 'embed', 'database'],
+                      icon: <Link2 className="w-4 h-4" />,
+                      onItemClick: () => {
+                        const targetId = editor.getTextCursorPosition().block.id
+                        insertInlineDatabaseBlock(editor, targetId, {
+                          databaseId: '',
+                          instanceId: crypto.randomUUID(),
+                        })
+                      },
+                    },
+                  ],
+                  query,
+                )
+              }
+            />
             <FormattingToolbarController
               formattingToolbar={() => (
                 <FormattingToolbar>
@@ -340,6 +416,7 @@ export function CollaborativeEditor({
               )}
             />
           </BlockNoteView>
+          <InlineDatabasePortals />
         </div>
       </div>
     </div>

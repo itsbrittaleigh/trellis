@@ -21,15 +21,19 @@ export function useCreateDatabase(workspaceId: string | null) {
   const qc = useQueryClient()
 
   return useMutation({
-    mutationFn: async (opts: string | { title?: string; visibility?: PageVisibility } = {}) => {
+    mutationFn: async (
+      opts: string | { title?: string; visibility?: PageVisibility; parentId?: string | null } = {},
+    ) => {
       if (!user || !workspaceId) throw new Error('Workspace required')
       const title = typeof opts === 'string' ? opts : opts.title ?? 'Untitled Database'
       const visibility = typeof opts === 'string' ? 'workspace' : opts.visibility ?? 'workspace'
+      const parentId = typeof opts === 'string' ? null : opts.parentId ?? null
 
       const { data: page, error: pErr } = await supabase
         .from('pages')
         .insert({
           workspace_id: workspaceId,
+          parent_id: parentId,
           title,
           icon: '🗂️',
           visibility,
@@ -91,67 +95,96 @@ export function useCreateDatabase(workspaceId: string | null) {
   })
 }
 
-export function useDatabaseByPage(pageId: string | undefined) {
-  const qc = useQueryClient()
+export interface WorkspaceDatabaseSummary {
+  id: string
+  page_id: string
+  title: string
+  icon: string | null
+}
 
-  const dbQuery = useQuery({
-    queryKey: ['database_by_page', pageId],
-    enabled: Boolean(pageId),
+export function useWorkspaceDatabases(workspaceId: string | null) {
+  return useQuery({
+    queryKey: ['workspace_databases', workspaceId],
+    enabled: Boolean(workspaceId),
     queryFn: async () => {
       const { data, error } = await supabase
         .from('databases')
-        .select('*')
-        .eq('page_id', pageId!)
-        .maybeSingle()
+        .select('id, page_id, pages!databases_page_id_fkey(id, title, icon, is_trashed)')
+        .eq('workspace_id', workspaceId!)
       if (error) throw error
-      return data as DatabaseRecord | null
+
+      const results: WorkspaceDatabaseSummary[] = []
+      for (const row of data ?? []) {
+        const page = Array.isArray(row.pages) ? row.pages[0] : row.pages
+        if (!page || page.is_trashed) continue
+        results.push({
+          id: row.id as string,
+          page_id: row.page_id as string,
+          title: (page.title as string) || 'Untitled Database',
+          icon: (page.icon as string | null) ?? '🗂️',
+        })
+      }
+      return results
     },
   })
+}
 
-  const dbId = dbQuery.data?.id
+export function useDatabaseById(databaseId: string | undefined, blockInstanceId: string | null = null) {
+  const qc = useQueryClient()
 
   useEffect(() => {
-    if (!dbId) return
+    if (!databaseId) return
     const ch = supabase
-      .channel(`db-${dbId}-${Math.random().toString(36).slice(2)}`)
+      .channel(`db-${databaseId}-${blockInstanceId ?? 'main'}-${Math.random().toString(36).slice(2)}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'database_properties' }, () =>
-        qc.invalidateQueries({ queryKey: ['database_full', dbId] }),
+        qc.invalidateQueries({ queryKey: ['database_full', databaseId] }),
       )
       .on('postgres_changes', { event: '*', schema: 'public', table: 'database_views' }, () =>
-        qc.invalidateQueries({ queryKey: ['database_full', dbId] }),
+        qc.invalidateQueries({ queryKey: ['database_full', databaseId] }),
       )
       .on('postgres_changes', { event: '*', schema: 'public', table: 'database_property_values' }, () =>
-        qc.invalidateQueries({ queryKey: ['database_full', dbId] }),
+        qc.invalidateQueries({ queryKey: ['database_full', databaseId] }),
       )
       .on('postgres_changes', { event: '*', schema: 'public', table: 'database_relations' }, () =>
-        qc.invalidateQueries({ queryKey: ['database_full', dbId] }),
+        qc.invalidateQueries({ queryKey: ['database_full', databaseId] }),
       )
       .subscribe()
 
     return () => {
       supabase.removeChannel(ch)
     }
-  }, [dbId, qc])
+  }, [databaseId, blockInstanceId, qc])
 
-  const fullQuery = useQuery({
-    queryKey: ['database_full', dbId],
-    enabled: Boolean(dbId),
+  return useQuery({
+    queryKey: ['database_full', databaseId, blockInstanceId ?? null],
+    enabled: Boolean(databaseId),
     queryFn: async () => {
-      const [propsRes, viewsRes, rowsRes] = await Promise.all([
+      const viewsQuery = supabase
+        .from('database_views')
+        .select('*')
+        .eq('database_id', databaseId!)
+        .order('position', { ascending: true })
+
+      const scopedViewsQuery = blockInstanceId
+        ? viewsQuery.eq('block_instance_id', blockInstanceId)
+        : viewsQuery.is('block_instance_id', null)
+
+      const [dbMetaRes, propsRes, viewsRes, rowsRes] = await Promise.all([
+        supabase
+          .from('databases')
+          .select('id, page_id, workspace_id, created_at, pages!databases_page_id_fkey(id, title, icon)')
+          .eq('id', databaseId!)
+          .maybeSingle(),
         supabase
           .from('database_properties')
           .select('*')
-          .eq('database_id', dbId!)
+          .eq('database_id', databaseId!)
           .order('position', { ascending: true }),
-        supabase
-          .from('database_views')
-          .select('*')
-          .eq('database_id', dbId!)
-          .order('position', { ascending: true }),
+        scopedViewsQuery,
         supabase
           .from('pages')
           .select('*')
-          .eq('database_id', dbId!)
+          .eq('database_id', databaseId!)
           .eq('is_trashed', false)
           .order('position', { ascending: true }),
       ])
@@ -160,6 +193,16 @@ export function useDatabaseByPage(pageId: string | undefined) {
       const views = (viewsRes.data ?? []) as DatabaseView[]
       const rows = (rowsRes.data ?? []) as Page[]
       const rowIds = rows.map((r) => r.id)
+
+      const dbMetaPageRaw = dbMetaRes.data?.pages
+      const dbMetaPage = Array.isArray(dbMetaPageRaw) ? dbMetaPageRaw[0] : dbMetaPageRaw
+      const databasePage = dbMetaPage
+        ? {
+            id: dbMetaPage.id as string,
+            title: (dbMetaPage.title as string) || 'Untitled Database',
+            icon: (dbMetaPage.icon as string | null) ?? '🗂️',
+          }
+        : null
 
       let valuesByPage: ValuesByPage = {}
       let relations: DatabaseRelation[] = []
@@ -189,9 +232,27 @@ export function useDatabaseByPage(pageId: string | undefined) {
         }
       }
 
-      return { properties, views, rows, valuesByPage, relations, targetValuesByPage }
+      return { databasePage, properties, views, rows, valuesByPage, relations, targetValuesByPage }
     },
   })
+}
+
+export function useDatabaseByPage(pageId: string | undefined) {
+  const dbQuery = useQuery({
+    queryKey: ['database_by_page', pageId],
+    enabled: Boolean(pageId),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('databases')
+        .select('*')
+        .eq('page_id', pageId!)
+        .maybeSingle()
+      if (error) throw error
+      return data as DatabaseRecord | null
+    },
+  })
+
+  const fullQuery = useDatabaseById(dbQuery.data?.id, null)
 
   return { database: dbQuery.data, ...fullQuery }
 }
@@ -245,10 +306,27 @@ export function useDatabaseMutations(databaseId: string | undefined, workspaceId
   })
 
   const createView = useMutation({
-    mutationFn: async ({ name, type, config = {} }: { name: string; type: DatabaseViewType; config?: ViewConfig }) => {
+    mutationFn: async ({
+      name,
+      type,
+      config = {},
+      blockInstanceId = null,
+    }: {
+      name: string
+      type: DatabaseViewType
+      config?: ViewConfig
+      blockInstanceId?: string | null
+    }) => {
       const { data, error } = await supabase
         .from('database_views')
-        .insert({ database_id: databaseId!, name, type, config, position: Date.now() })
+        .insert({
+          database_id: databaseId!,
+          block_instance_id: blockInstanceId,
+          name,
+          type,
+          config,
+          position: Date.now(),
+        })
         .select()
         .single()
       if (error) throw error

@@ -11,7 +11,7 @@ const properties: DatabaseProperty[] = [
 ]
 
 const views: DatabaseView[] = [
-  { id: 'v1', database_id: 'db1', name: 'Table', type: 'table', config: {}, position: 0 },
+  { id: 'v1', database_id: 'db1', block_instance_id: null, name: 'Table', type: 'table', config: {}, position: 0 },
 ]
 
 const rows: Page[] = [

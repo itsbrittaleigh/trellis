@@ -109,6 +109,7 @@ export interface ViewConfig {
 export interface DatabaseView {
   id: string
   database_id: string
+  block_instance_id: string | null
   name: string
   type: DatabaseViewType
   config: ViewConfig
