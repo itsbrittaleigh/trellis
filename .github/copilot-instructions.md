@@ -37,3 +37,8 @@ Use Node.js with npm; `package-lock.json` is committed. Install dependencies wit
 Tests use Vitest with the `jsdom` environment, Testing Library for React interactions, and `src/test/setup.ts` to load jest-dom matchers. Mock external Supabase behavior in tests where appropriate. There is no lint script configured in `package.json`.
 
 For changes requiring backend schema updates, add a migration under `supabase/migrations/` and update or add relevant SQL policy tests. Copy `.env.example` to `.env` and configure Supabase credentials for local app development; never commit `.env` or credentials.
+
+## Interaction preferences
+
+- Always ask one question at a time when requesting clarification or input from the user.
+- Always provide selectable options for responses, with an option to provide a custom response whenever appropriate.
